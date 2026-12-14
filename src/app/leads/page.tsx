@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useCrm } from "@/lib/store";
 import { fmtPkr } from "@/lib/format";
 import { LEAD_STAGES, STAGE_COLORS, type Lead, type LeadStage } from "@/lib/types";
@@ -12,9 +12,39 @@ const SOURCE_BADGE: Record<string, string> = {
 };
 
 export default function LeadsPage() {
-  const { leads, updateLeadStage } = useCrm();
+  const { leads: demoLeads, updateLeadStage } = useCrm();
+  const [liveLeads, setLiveLeads] = useState<Lead[] | null>(null);
   const [stageFilter, setStageFilter] = useState<LeadStage | "All">("All");
   const [selected, setSelected] = useState<Lead | null>(null);
+
+  // If a database is configured, show real leads from the WhatsApp agent;
+  // otherwise keep the localStorage demo behaviour exactly as before.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/leads")
+      .then((r) => r.json())
+      .then((data: { configured?: boolean; leads?: Lead[] }) => {
+        if (!cancelled && data.configured && Array.isArray(data.leads)) {
+          setLiveLeads(data.leads);
+        }
+      })
+      .catch(() => {
+        // Offline or API unavailable — demo mode continues.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const leads = liveLeads ?? demoLeads;
+
+  const handleStageChange = (id: string, stage: LeadStage) => {
+    if (liveLeads) {
+      setLiveLeads((prev) => (prev ? prev.map((l) => (l.id === id ? { ...l, stage } : l)) : prev));
+    } else {
+      updateLeadStage(id, stage);
+    }
+  };
 
   const filtered = useMemo(
     () => (stageFilter === "All" ? leads : leads.filter((l) => l.stage === stageFilter)),
@@ -36,6 +66,12 @@ export default function LeadsPage() {
       <p className="mt-2 text-slate-600">
         Every buyer enquiry, from WhatsApp, Facebook or the website — move them from New to Won.
       </p>
+      {liveLeads && (
+        <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
+          <span className="h-2 w-2 rounded-full bg-green-600" />
+          Live leads from WhatsApp
+        </p>
+      )}
 
       <div className="mt-6 flex flex-wrap gap-2">
         {(["All", ...LEAD_STAGES] as const).map((s) => (
@@ -126,14 +162,14 @@ export default function LeadsPage() {
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-500">Notes</dt>
-                  <dd className="text-slate-700">{shown.notes}</dd>
+                  <dd className="whitespace-pre-line text-slate-700">{shown.notes}</dd>
                 </div>
               </dl>
               <label className="mt-5 block text-sm font-semibold text-slate-700">
                 Stage
                 <select
                   value={shown.stage}
-                  onChange={(e) => updateLeadStage(shown.id, e.target.value as LeadStage)}
+                  onChange={(e) => handleStageChange(shown.id, e.target.value as LeadStage)}
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-normal"
                 >
                   {LEAD_STAGES.map((s) => (
