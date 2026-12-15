@@ -76,13 +76,46 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
-  let body: Record<string, unknown>;
-  try {
-    const parsed: unknown = await request.json();
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ ok: false, error: "invalid JSON body" }, { status: 400 });
+  const rawText = await request.text().catch(() => "");
+  let body: Record<string, unknown> | null = null;
+
+  // Workflow tools sometimes double-encode the JSON (a quoted JSON string,
+  // or the expression text with a leading "="). Unwrap until we get an object.
+  const tryParseObject = (text: string): Record<string, unknown> | null => {
+    let current: unknown = text.trim().replace(/^=/, "");
+    for (let i = 0; i < 4 && typeof current === "string"; i++) {
+      try {
+        current = JSON.parse(current);
+      } catch {
+        return null;
+      }
+    }
+    return current && typeof current === "object" && !Array.isArray(current)
+      ? (current as Record<string, unknown>)
+      : null;
+  };
+
+  body = tryParseObject(rawText);
+  if (!body && rawText.includes("=")) {
+    // Tolerate form-urlencoded bodies from workflow tools.
+    const params = new URLSearchParams(rawText);
+    const obj: Record<string, unknown> = {};
+    params.forEach((v, k) => {
+      obj[k] = v;
+    });
+    // A single form field whose value is itself JSON: unwrap it.
+    const values = Object.values(obj);
+    if (values.length === 1 && typeof values[0] === "string") {
+      body = tryParseObject(values[0]);
+    }
+    if (!body && Object.keys(obj).length > 0) body = obj;
+  }
+  if (!body) {
+    console.error("Lead intake: unparseable body:", rawText.slice(0, 1000));
+    return NextResponse.json(
+      { ok: false, error: "invalid JSON body", received: rawText.slice(0, 400) },
+      { status: 400 },
+    );
   }
 
   const lead = toLead(body);
@@ -109,7 +142,7 @@ export async function GET() {
     const collection = await getLeadsCollection();
     if (!collection) return NextResponse.json({ configured: false, leads: [] });
     const docs = await collection.find({}).sort({ createdAt: -1 }).limit(200).toArray();
-    const leads: Lead[] = docs.map((d) => ({
+    const leads = docs.map((d) => ({
       id: str(d.id) || String(d._id),
       name: str(d.name),
       phone: str(d.phone),
