@@ -82,11 +82,19 @@ export async function POST(request: Request) {
   // Workflow tools sometimes double-encode the JSON (a quoted JSON string,
   // or the expression text with a leading "="). Unwrap until we get an object.
   const tryParseObject = (text: string): Record<string, unknown> | null => {
-    let current: unknown = text.trim().replace(/^=/, "");
-    for (let i = 0; i < 4 && typeof current === "string"; i++) {
+    let current: unknown = text.trim();
+    for (let i = 0; i < 6 && typeof current === "string"; i++) {
+      // Strip a leading "=" (expression marker sent literally) and
+      // one layer of surrounding quotes, then try to parse.
+      current = current.trim().replace(/^=/, "").trim();
       try {
-        current = JSON.parse(current);
+        current = JSON.parse(current as string);
       } catch {
+        const s = current as string;
+        if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+          current = s.slice(1, -1);
+          continue;
+        }
         return null;
       }
     }
